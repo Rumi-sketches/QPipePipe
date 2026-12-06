@@ -62,15 +62,16 @@ public final class QPipePipeNotices {
     /**
      * Shows QPipePipe's notes ({@code qpipepipe_update_log}) in their own dialog. It comes
      * after upstream's startup dialogs, so users read upstream's first and the fork's last.
+     * A release with no fork changes leaves the notes empty and shows no dialog.
      */
     public static void showReleaseNotes(@NonNull final Activity activity) {
-        if (activity.isFinishing()) {
+        final String notes = activity.getString(R.string.qpipepipe_update_log);
+        if (activity.isFinishing() || notes.isEmpty()) {
             return;
         }
         new AlertDialog.Builder(activity)
                 .setTitle("QPipePipe: " + activity.getString(R.string.fragment_feed_title))
-                .setMessage("QPipePipe " + BuildConfig.QPIPEPIPE_VERSION + ":\n\n"
-                        + activity.getString(R.string.qpipepipe_update_log))
+                .setMessage("QPipePipe " + BuildConfig.QPIPEPIPE_VERSION + ":\n\n" + notes)
                 .setPositiveButton(R.string.ok, null)
                 .show();
     }

@@ -183,6 +183,10 @@ dialog; the English text is also the GitHub Release notes.
   internal changes; upstream's changes are in its own dialog.
 - Form: a bullet list, one point per change, most important first, each point
   a short sentence starting with `- ` and separated by `\n`.
+- No fork changes (a release that only brings a new upstream version): leave
+  the string empty in English and in every locale. The app then shows no
+  "QPipePipe: What's New" dialog, and the GitHub Release says it brings
+  upstream's changes. 5.6.2-q1 was the first such release.
 
 ## Release checks
 
@@ -416,7 +420,8 @@ After an update, upstream's dialogs come first, as upstream shows them: when
 the upstream version changed, "PipePipe: What's New" (`update_log`), then the
 donation dialog when upstream's timing allows it. The QPipePipe notes
 (`qpipepipe_update_log`) follow in their own "QPipePipe: What's New" dialog,
-after every version change, fork releases included. Announcements are fetched
+after every version change, fork releases included, unless the notes are
+empty (see Release notes). Announcements are fetched
 in the background and appear on top whenever they arrive.
 
 Check: install over an older build with a different upstream version:
