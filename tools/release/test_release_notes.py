@@ -1,13 +1,16 @@
 """Tests for release_notes.py: python -m unittest discover tools/release"""
 import unittest
 
-from release_notes import ROOT, fork_release, update_log, upstream_version
+from release_notes import ROOT, fork_release, notes, update_log, upstream_version
 
 RES = ROOT / "app" / "src" / "main" / "res"
 
 
 def bullets(strings_xml):
-    lines = update_log(strings_xml.read_text(encoding="utf-8")).split("\n")
+    log = update_log(strings_xml.read_text(encoding="utf-8"))
+    if not log:
+        return 0  # a release with no fork changes
+    lines = log.split("\n")
     assert all(line.startswith("- ") for line in lines), lines
     return len(lines)
 
@@ -24,6 +27,15 @@ class ReleaseNotesTest(unittest.TestCase):
                '- Don\\\'t \\"lose\\" it</string></resources>')
         self.assertEqual(update_log(xml),
                          "- One (Settings > QPipePipe)\n- Don't \"lose\" it")
+
+    def test_notes_without_fork_changes_point_to_pipepipe(self):
+        text = notes("5.6.2", 1, "", "AB:CD", [])
+        self.assertNotIn("What's new in QPipePipe", text)
+        self.assertIn("No QPipePipe changes in this release", text)
+        self.assertIn("releases/tag/v5.6.2", text)
+
+        text = notes("5.6.2", 2, "- One", "AB:CD", [])
+        self.assertIn("## What's new in QPipePipe\n\n- One\n\nEverything else comes from", text)
 
     def test_every_locale_has_the_current_notes(self):
         # A locale left behind would show the previous release's notes (FORK.md, Release notes).
