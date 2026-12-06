@@ -43,13 +43,15 @@ def sha256(path):
 
 def notes(upstream, fork, log, certificate, apks):
     checksums = "\n".join(f"{sha256(apk)}  {apk.name}" for apk in apks)
+    pipepipe = (f"[PipePipe {upstream}]"
+                f"(https://github.com/InfinityLoop1308/PipePipe/releases/tag/v{upstream})")
+    if log:
+        whats_new = f"## What's new in QPipePipe\n\n{log}\n\nEverything else comes from {pipepipe}."
+    else:
+        whats_new = f"No QPipePipe changes in this release: it brings the changes of {pipepipe}."
     return f"""QPipePipe {upstream}-q{fork}, based on PipePipe {upstream}.
 
-## What's new in QPipePipe
-
-{log}
-
-Everything else comes from [PipePipe {upstream}](https://github.com/InfinityLoop1308/PipePipe/releases/tag/v{upstream}).
+{whats_new}
 
 ## Install
 

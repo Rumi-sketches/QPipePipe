@@ -3,8 +3,9 @@
      updates don't touch them. -->
 <resources>
     <!-- What's New notes of the current QPipePipe release, after upstream's update_log.
-         Rewrite and translate them for every release (FORK.md, Release notes). -->
-    <string name="qpipepipe_update_log">- If YouTube blocks your connection, a message tells you why the video stopped</string>
+         Rewrite and translate them for every release (FORK.md, Release notes).
+         Empty when the release has no fork changes: no QPipePipe dialog appears. -->
+    <string name="qpipepipe_update_log"></string>
     <string name="qpipepipe_settings_title">QPipePipe</string>
     <string name="qpipepipe_settings_summary">Queue and swipe features added by this fork</string>
     <string name="qpipepipe_category_playback">Playback</string>
