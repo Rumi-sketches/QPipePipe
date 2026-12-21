@@ -3,22 +3,27 @@ package org.schabi.newpipe.qpipepipe.player
 import android.content.Context
 import androidx.annotation.StringRes
 import org.schabi.newpipe.R
-import org.schabi.newpipe.error.AntiBotHints
-import org.schabi.newpipe.error.ErrorPanelHelper
+import org.schabi.newpipe.error.ErrorPresentation
+import org.schabi.newpipe.error.ErrorResolver
 
 /** Why a queue item can't be played, in words for the user. */
 object UnplayableReason {
 
+    // Upstream's messages that say something failed, but not why this video can't be played.
+    private val GENERIC_MESSAGES = setOf(
+        R.string.error_snackbar_message,
+        R.string.parsing_error,
+        R.string.network_error,
+    )
+
     /**
-     * The reason as shown: a block by the service's anti-bot protection names the service, as
-     * upstream's error panel does since v5.6.0; otherwise [of].
+     * The reason as shown, worded as upstream's error panel words it (a block by the service's
+     * anti-bot protection names the service); "This video can't be played" when no error says
+     * why, see [of].
      */
     @JvmStatic
-    fun message(context: Context, errors: List<Throwable>): String {
-        errors.firstNotNullOfOrNull { AntiBotHints.find(it) }
-            ?.let { return AntiBotHints.message(context, it) }
-        return context.getString(of(errors))
-    }
+    fun message(context: Context, errors: List<Throwable>): String =
+        reason(errors)?.getMessage(context) ?: context.getString(R.string.unplayable_video)
 
     /**
      * The reason the extractor gave in [errors] (removed, private, age-restricted, blocked in
@@ -28,19 +33,19 @@ object UnplayableReason {
      */
     @StringRes
     @JvmStatic
-    fun of(errors: List<Throwable>): Int {
+    fun of(errors: List<Throwable>): Int = reason(errors)?.messageId ?: R.string.unplayable_video
+
+    private fun reason(errors: List<Throwable>): ErrorPresentation? {
         for (error in errors) {
             var cause: Throwable? = error
             while (cause != null) {
-                val description = ErrorPanelHelper.getExceptionDescription(cause)
-                if (description != R.string.error_snackbar_message &&
-                    description != R.string.network_error
-                ) {
-                    return description
+                val presentation = ErrorResolver.resolve(cause)
+                if (presentation.messageId !in GENERIC_MESSAGES) {
+                    return presentation
                 }
                 cause = cause.cause.takeIf { it !== cause }
             }
         }
-        return R.string.unplayable_video
+        return null
     }
 }

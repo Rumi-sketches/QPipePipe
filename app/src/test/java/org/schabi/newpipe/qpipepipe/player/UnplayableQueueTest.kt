@@ -9,7 +9,6 @@ import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import org.schabi.newpipe.extractor.stream.StreamType
 import org.schabi.newpipe.player.mediaitem.PlayerMediaItem
-import org.schabi.newpipe.player.mediasource.FailedMediaSource.StreamInfoLoadException
 import org.schabi.newpipe.player.playqueue.IncompletePlayQueue
 import org.schabi.newpipe.player.playqueue.PlayQueue
 import org.schabi.newpipe.player.playqueue.SinglePlayQueue
@@ -48,10 +47,10 @@ class UnplayableQueueTest {
     private fun queued(index: Int): PlayerMediaItem = playQueue.getItem(index)!!
 
     private fun broken(index: Int): PlayerMediaItem = queued(index)
-        .withErrors(listOf(StreamInfoLoadException(RuntimeException("video removed"))))
+        .withErrors(listOf(ContentNotAvailableException("video removed")))
 
     private fun offline(index: Int): PlayerMediaItem = queued(index)
-        .withErrors(listOf(Exception(UnknownHostException("www.youtube.com"))))
+        .withErrors(listOf(UnknownHostException("www.youtube.com")))
 
     /** The item once its stream info loaded, as LoadedMediaSource tags it. */
     private fun loaded(index: Int): PlayerMediaItem = PlayerMediaItem
@@ -247,9 +246,7 @@ class UnplayableQueueTest {
 
     /** How MediaSourceManager tags an item that failed with [error], as in its onErrorReturn. */
     private fun failed(index: Int, error: Throwable, isOnline: Boolean): PlayerMediaItem =
-        queued(index).withErrors(listOf(
-            if (UnplayableQueue.isBrokenSource(error) { isOnline }) StreamInfoLoadException(error)
-            else Exception(error)))
+        queued(index).withErrors(listOf(UnplayableQueue.sourceError(error) { isOnline }))
 
     @Test
     fun aRepeatAllQueueWithThePhoneOfflineDoesNotStopAsBroken() {

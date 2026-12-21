@@ -32,11 +32,6 @@ internal class PlaybackStopNotice private constructor(
         fun noConnection(player: Player) = PlaybackStopNotice(player, R.drawable.ic_cloud_off,
             R.string.no_internet_connection, R.string.no_internet_connection_resume,
             R.string.no_internet_connection, Toast.LENGTH_SHORT)
-
-        /** YouTube refuses fresh stream URLs too: the IP is blocked for a while. */
-        fun ipBlocked(player: Player) = PlaybackStopNotice(player, R.drawable.ic_blocking,
-            R.string.network_error, R.string.ip_blocked_summary, R.string.ip_blocked_summary,
-            Toast.LENGTH_LONG)
     }
 
     fun show(error: PlayerError) {
