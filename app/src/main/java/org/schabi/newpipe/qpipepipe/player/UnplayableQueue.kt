@@ -3,11 +3,12 @@ package org.schabi.newpipe.qpipepipe.player
 import android.content.Context
 import android.widget.Toast
 import org.schabi.newpipe.R
-import org.schabi.newpipe.extractor.exceptions.ExtractionException
+import org.schabi.newpipe.error.ErrorResolver
+import org.schabi.newpipe.error.RetryPolicy
+import org.schabi.newpipe.ktx.isNetworkRelated
 import org.schabi.newpipe.player.Player
 import org.schabi.newpipe.player.RepeatMode
 import org.schabi.newpipe.player.mediaitem.PlayerMediaItem
-import org.schabi.newpipe.player.mediasource.FailedMediaSource.FailedMediaSourceException
 import org.schabi.newpipe.player.playqueue.PlayQueue
 
 /**
@@ -66,7 +67,7 @@ class UnplayableQueue(
             notice.hide()
             return true
         }
-        if (item.errors.none { it is FailedMediaSourceException }) {
+        if (item.errors.none(::isSkipped)) {
             notice.hide()
             return true // no network: PlaybackRecovery reports and retries it
         }
@@ -89,12 +90,20 @@ class UnplayableQueue(
 
     companion object {
         /**
-         * Whether loading a queue item failed because of the item itself (removed, private,
-         * extraction broken), so the player holds on it as broken; otherwise the load is retried
-         * and [PlaybackRecovery] handles it. Upstream's rule (an [ExtractionException] or an
-         * [IllegalStateException] from building the source), except for a missing connection:
-         * the extractor wraps a network error of a later request (player metadata, signature
-         * decoding) in a ParsingException, and that video is not broken.
+         * Whether the player skips an item that failed to load with [error] after its silence,
+         * as broken, instead of retrying it: upstream's FailedMediaSource retries only what
+         * [ErrorResolver.retryPolicy] retries automatically (network errors).
+         */
+        @JvmStatic
+        fun isSkipped(error: Throwable): Boolean =
+            ErrorResolver.retryPolicy(error) != RetryPolicy.AUTOMATIC
+
+        /**
+         * The error to give the FailedMediaSource of an item whose loading failed with [error].
+         * Upstream's, except for a missing connection: the extractor wraps a network error of a
+         * later request (player metadata, signature decoding) in a ParsingException, which
+         * upstream skips as a broken video. With no internet the network cause is returned
+         * instead, so the load is retried and [PlaybackRecovery] handles it.
          *
          * Those requests go to other servers than the video page (the signature decoder is
          * `api.pipepipe.dev`), so a network error alone doesn't say the connection is missing:
@@ -102,13 +111,24 @@ class UnplayableQueue(
          * "No internet connection". Only when Android sees no internet is it a missing connection.
          */
         @JvmStatic
-        fun isBrokenSource(context: Context, error: Throwable): Boolean =
-            isBrokenSource(error) { ValidatedInternet.isAvailable(context) }
+        fun sourceError(context: Context, error: Throwable): Throwable =
+            sourceError(error) { ValidatedInternet.isAvailable(context) }
 
         @JvmStatic
+        internal fun sourceError(error: Throwable, isOnline: () -> Boolean): Throwable {
+            if (!isSkipped(error) || !PlaybackRecovery.isNoConnection(error) || isOnline()) {
+                return error
+            }
+            return generateSequence(error) { it.cause }.take(MAX_CAUSES)
+                .firstOrNull { it.isNetworkRelated } ?: error
+        }
+
+        /** Whether the player holds on an item that failed to load with [error] as broken. */
+        @JvmStatic
         internal fun isBrokenSource(error: Throwable, isOnline: () -> Boolean): Boolean =
-            (error is ExtractionException || error is IllegalStateException) &&
-                !(PlaybackRecovery.isNoConnection(error) && !isOnline())
+            isSkipped(sourceError(error, isOnline))
+
+        private const val MAX_CAUSES = 16
 
         /**
          * Whether the video page still starts [queue] when its first video can't be loaded.

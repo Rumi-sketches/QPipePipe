@@ -1,0 +1,109 @@
+{
+  "package": "io.github.rumisketches.qpipepipe.debug",
+  "device": "Redmi K30 5G",
+  "started": "2026-12-21 12:17:41",
+  "upgrade": {
+    "ok": true,
+    "install": [
+      "Success"
+    ],
+    "before": {
+      "tap_always_plays_key": null,
+      "clear_queue_confirmation_key": null,
+      "enable_swipe_actions_key": null,
+      "swipe_left_action_key": null,
+      "swipe_right_action_key": null
+    },
+    "after": {
+      "tap_always_plays_key": null,
+      "clear_queue_confirmation_key": null,
+      "enable_swipe_actions_key": null,
+      "swipe_left_action_key": null,
+      "swipe_right_action_key": null
+    }
+  },
+  "version": [
+    "5.7.1-q1"
+  ],
+  "features": [
+    {
+      "name": "tap always plays",
+      "verdict": "PASS",
+      "on": true,
+      "off": false
+    },
+    {
+      "name": "clear-queue dialog",
+      "verdict": "PASS",
+      "on": true,
+      "off": false
+    },
+    {
+      "name": "swipe enqueue",
+      "verdict": "PASS",
+      "on": true,
+      "off": false
+    }
+  ],
+  "timings": {
+    "cold_start": {
+      "median_ms": 2263.0,
+      "min_ms": 2189,
+      "max_ms": 2549,
+      "failed": 0,
+      "samples": [
+        2189,
+        2319,
+        2220,
+        2236,
+        2241,
+        2280,
+        2246,
+        2364,
+        2549,
+        2376
+      ]
+    },
+    "video_jNQXAC9IVRw": {
+      "median_ms": 6522,
+      "min_ms": 6207,
+      "max_ms": 6871,
+      "failed": 0,
+      "samples": [
+        6871,
+        6522,
+        6506,
+        6546,
+        6207
+      ]
+    },
+    "video_aqz-KE-bpKQ": {
+      "median_ms": 6254,
+      "min_ms": 6228,
+      "max_ms": 7254,
+      "failed": 0,
+      "samples": [
+        6908,
+        6254,
+        6244,
+        7254,
+        6228
+      ]
+    },
+    "video_dQw4w9WgXcQ": {
+      "median_ms": 6872,
+      "min_ms": 6581,
+      "max_ms": 7182,
+      "failed": 0,
+      "samples": [
+        6581,
+        6872,
+        7182,
+        7153,
+        6640
+      ]
+    }
+  },
+  "regressions": [],
+  "crashes": []
+}

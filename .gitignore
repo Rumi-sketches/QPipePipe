@@ -22,6 +22,7 @@ bin/
 .vscode/
 *.code-workspace
 /config.py
+/requirements.txt
 __pycache__
 .claude/settings.local.json
 

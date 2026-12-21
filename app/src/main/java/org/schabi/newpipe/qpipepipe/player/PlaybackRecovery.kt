@@ -15,12 +15,10 @@ import com.google.android.exoplayer2.PlaybackException.ERROR_CODE_TIMEOUT
 import com.google.android.exoplayer2.PlaybackException.ERROR_CODE_UNSPECIFIED
 import com.google.android.exoplayer2.upstream.HttpDataSource.InvalidResponseCodeException
 import org.schabi.newpipe.R
-import org.schabi.newpipe.extractor.InfoItem
 import org.schabi.newpipe.ktx.hasAssignableCause
 import org.schabi.newpipe.player.Player
 import org.schabi.newpipe.player.PlayerError
 import org.schabi.newpipe.player.mediaitem.PlayerMediaItem
-import org.schabi.newpipe.util.InfoCache
 import java.net.ConnectException
 import java.net.NoRouteToHostException
 import java.net.SocketTimeoutException
@@ -28,31 +26,28 @@ import java.net.UnknownHostException
 
 /**
  * QPipePipe's recovery from playback errors that upstream's
- * [org.schabi.newpipe.player.PlayerErrorHandler] would stop on, or loop on:
+ * [org.schabi.newpipe.player.PlayerErrorHandler] would stop on:
  *
- *  * a 403 after a long pause or a network change: drop the cached stream info and reload once,
- *    see [recoverFromForbidden];
  *  * network failures: reload at once, then after longer and longer waits, and say "No internet
- *    connection" instead of reporting a bug, see [recoverFromNetworkError];
+ *    connection" instead of reporting a bug, see [recoverFromNetworkError]. Upstream reloads once
+ *    and then pauses, so playback did not come back with the connection;
  *  * a decoder that fails mid-stream: rebuild the source once, see [recoverFromDecoderFailure].
  *
- * The error handler asks [handles] before its own dispatch and lets [recover] take the errors this
- * class owns; [showsNotice] picks the message when the error stops playback. The player
- * reaches the rest ([onPlaybackReady], [reloadIfWaiting], [cancelDelayedReload], [release])
- * through the handler's `recovery`.
+ * A 403 or 429 stays with upstream's handler, which drops the cached stream info and reloads
+ * once since v5.7.0 (the fork had its own recovery for it until then).
  *
- * [reload], [shutdown] and [currentItem] are the player actions only its package can reach.
+ * The error handler asks [handles] before its own dispatch and lets [recover] take the errors this
+ * class owns; [showsNotice] picks the message when the error is not caught. The player
+ * reaches the rest ([onPlaybackReady], [reloadIfWaiting], [cancelDelayedReload], [release])
+ * through the handler's `playbackRecovery`.
+ *
+ * [reload] and [currentItem] are the player actions only its package can reach.
  */
 class PlaybackRecovery(
     private val player: Player,
     private val reload: () -> Unit,
-    private val shutdown: () -> Unit,
     private val currentItem: () -> PlayerMediaItem?,
 ) {
-    // One recovery per item from a 403, so fresh URLs that are refused too stop playback instead
-    // of looping reload->403.
-    private val forbiddenRetry = OneRetryPerItem(FORBIDDEN_RETRY_WINDOW_MS)
-
     // One recovery per item from a decoder that failed while decoding, so a stream the decoder
     // really can't decode stops playback instead of looping reload->fail.
     private val decoderRetry = OneRetryPerItem(DECODER_RETRY_WINDOW_MS)
@@ -67,21 +62,20 @@ class PlaybackRecovery(
     private val delayedReload = Runnable { reload() }
     private var reloadPending = false
 
-    // Set by [recover] when the error it could not recover from has a known cause, read once by
-    // [showsNotice] right after: a missing connection that the network retries will try again,
-    // or a 403 on fresh URLs too.
+    // Set by [recover] when the error it did not catch has a known cause, read once by
+    // [showsNotice] right after: a missing connection that the network retries will try again.
     private var noticeToShow: PlaybackStopNotice? = null
     private val noConnectionNotice = PlaybackStopNotice.noConnection(player)
-    private val ipBlockedNotice = PlaybackStopNotice.ipBlocked(player)
 
     /** Whether [recover] owns this error instead of the error handler's own dispatch. */
     fun handles(error: PlaybackException): Boolean = routeOf(error.errorCode, error) != null
 
     /**
-     * Recover from an error that [handles] accepted, or stop playback when recovering would only
-     * loop.
+     * Recover from an error that [handles] accepted.
      *
-     * @return whether the error is caught: playback goes on without telling the user
+     * @return whether the error is caught: playback goes on without telling the user. When it
+     * is not, the error handler tells the user ([showsNotice] first) and, for a decoder that
+     * failed again, stops playback.
      */
     fun recover(error: PlaybackException): Boolean {
         noticeToShow = null
@@ -95,34 +89,19 @@ class PlaybackRecovery(
                 caught
             }
 
-            // Expected after a long pause or a network change: reload quietly, without the error
-            // notification and without the detail page closing the player.
-            Route.FORBIDDEN -> if (recoverFromForbidden()) {
-                true
-            } else {
-                noticeToShow = ipBlockedNotice
-                shutdown()
-                false
-            }
-
             // The decoder failed in the middle of the stream. A hardware decoder fails like this
             // when the system takes it back or its media process restarts (MediaCodec
             // DEAD_OBJECT), which says nothing about the stream: a new source gets a new decoder
             // and resumes at the same position.
-            Route.DECODER -> if (recoverFromDecoderFailure()) {
-                true
-            } else {
-                shutdown()
-                false
-            }
+            Route.DECODER -> recoverFromDecoderFailure()
 
             null -> false
         }
     }
 
     /**
-     * Tell the user why playback stopped when [recover] stopped it for a known cause (no
-     * connection, IP blocked). Otherwise another failure takes over, and a previous notice no
+     * Tell the user why playback stopped when [recover] did not catch an error with a known
+     * cause (no connection). Otherwise another failure takes over, and a previous notice no
      * longer describes what happened.
      *
      * @return whether a notice was shown, in place of the bug report notification
@@ -136,6 +115,12 @@ class PlaybackRecovery(
             noConnectionNotice.dismiss()
         }
         return notice != null
+    }
+
+    /** Another failure took over, so the "No internet connection" notice no longer applies. */
+    fun dismissNotice() {
+        noticeToShow = null
+        noConnectionNotice.dismiss()
     }
 
     /**
@@ -206,26 +191,6 @@ class PlaybackRecovery(
     }
 
     /**
-     * YouTube answers 403 when the stream URLs are no longer valid for this client: they expired,
-     * or the network (and so the IP they are bound to) changed. Drop the cached stream info so the
-     * reload extracts fresh URLs instead of rebuilding the source from the same stale ones. A
-     * second 403 on the same item right after that means fresh URLs are refused too.
-     *
-     * @return whether a recovery was started
-     */
-    private fun recoverFromForbidden(): Boolean {
-        val item = currentItem() ?: player.playQueue?.item
-        if (!forbiddenRetry.tryRetry(item?.uuid, System.currentTimeMillis())) {
-            return false
-        }
-        if (item != null) {
-            InfoCache.getInstance().removeInfo(item.serviceId, item.url, InfoItem.InfoType.STREAM)
-        }
-        reloadNow()
-        return true
-    }
-
-    /**
      * Rebuild the source after the decoder failed mid-stream, once per item: a second failure of
      * the same item soon after means a new decoder doesn't help.
      *
@@ -241,12 +206,9 @@ class PlaybackRecovery(
     }
 
     /** The recoveries this class owns, by the error they answer. */
-    internal enum class Route { NETWORK, FORBIDDEN, DECODER }
+    internal enum class Route { NETWORK, DECODER }
 
     companion object {
-        // Fresh URLs fail within seconds of the reload; a 403 later than this is a new expiry.
-        private const val FORBIDDEN_RETRY_WINDOW_MS = 60_000L
-
         // A decoder that can't decode the stream fails again within seconds of the reload.
         private const val DECODER_RETRY_WINDOW_MS = 60_000L
 
@@ -255,26 +217,19 @@ class PlaybackRecovery(
 
         /**
          * Which recovery answers an error with [errorCode] and cause chain [error], or null when
-         * the error handler's own dispatch keeps it. A 403 reported without an HTTP status (only
-         * in the direct cause's message, as upstream reads it) is a 403 all the same.
+         * the error handler's own dispatch keeps it. A server refusing the request (403, 429,
+         * also when only the direct cause's message says 403) is upstream's: retrying it on and
+         * on would never get another answer.
          */
         @JvmStatic
         internal fun routeOf(errorCode: Int, error: Throwable): Route? = when (errorCode) {
-            ERROR_CODE_IO_UNSPECIFIED ->
-                if (error.cause?.message?.contains("Response code: 403") == true) {
-                    Route.FORBIDDEN
-                } else {
-                    Route.NETWORK
-                }
-
-            ERROR_CODE_IO_BAD_HTTP_STATUS ->
-                if (isForbidden(error)) Route.FORBIDDEN else Route.NETWORK
-
+            ERROR_CODE_IO_UNSPECIFIED,
+            ERROR_CODE_IO_BAD_HTTP_STATUS,
             ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE,
             ERROR_CODE_TIMEOUT,
             ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
             ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
-            ERROR_CODE_UNSPECIFIED -> Route.NETWORK
+            ERROR_CODE_UNSPECIFIED -> if (isRefused(error)) null else Route.NETWORK
 
             ERROR_CODE_DECODING_FAILED -> Route.DECODER
 
@@ -328,12 +283,20 @@ class PlaybackRecovery(
                 else R.string.player_stream_failure
             )
 
-        /** Whether the server refused the media request with 403 Forbidden. */
+        /**
+         * Whether the server refused the media request with 403 Forbidden or 429 Too Many
+         * Requests, the statuses upstream's handler recovers from.
+         */
         @JvmStatic
-        fun isForbidden(error: Throwable): Boolean {
+        fun isRefused(error: Throwable): Boolean {
+            if (error.cause?.message?.contains("Response code: 403") == true) {
+                return true
+            }
             var current: Throwable? = error
             while (current != null) {
-                if (current is InvalidResponseCodeException && current.responseCode == 403) {
+                if (current is InvalidResponseCodeException &&
+                    (current.responseCode == 403 || current.responseCode == 429)
+                ) {
                     return true
                 }
                 current = current.cause
