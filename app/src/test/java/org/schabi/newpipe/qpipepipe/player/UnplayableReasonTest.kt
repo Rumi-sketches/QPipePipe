@@ -6,13 +6,12 @@ import org.schabi.newpipe.R
 import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException
 import org.schabi.newpipe.extractor.exceptions.ExtractionException
 import org.schabi.newpipe.extractor.exceptions.PrivateContentException
-import org.schabi.newpipe.player.mediasource.FailedMediaSource.StreamInfoLoadException
 
 /** Issue #41: the player says why a queue item can't be played. */
 class UnplayableReasonTest {
 
     private fun reasonFor(cause: Throwable) =
-        UnplayableReason.of(listOf(StreamInfoLoadException(ExtractionException(cause))))
+        UnplayableReason.of(listOf(ExtractionException(cause)))
 
     @Test
     fun theExtractorsReasonIsFoundUnderThePlayersWrapping() {

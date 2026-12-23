@@ -22,14 +22,15 @@ class PlaybackRecoveryTest {
     private fun sourceError(cause: Exception) = RuntimeException(java.io.IOException(cause))
 
     @Test
-    fun forbiddenIsFoundBehindThePlaybackException() {
-        assertTrue(PlaybackRecovery.isForbidden(sourceError(responseCode(403))))
+    fun refusalsAreFoundBehindThePlaybackException() {
+        assertTrue(PlaybackRecovery.isRefused(sourceError(responseCode(403))))
+        assertTrue(PlaybackRecovery.isRefused(sourceError(responseCode(429))))
     }
 
     @Test
-    fun otherHttpStatusesAreNotForbidden() {
-        assertFalse(PlaybackRecovery.isForbidden(sourceError(responseCode(404))))
-        assertFalse(PlaybackRecovery.isForbidden(sourceError(RuntimeException("403"))))
+    fun otherHttpStatusesAreNotRefusals() {
+        assertFalse(PlaybackRecovery.isRefused(sourceError(responseCode(404))))
+        assertFalse(PlaybackRecovery.isRefused(sourceError(RuntimeException("403"))))
     }
 
     @Test

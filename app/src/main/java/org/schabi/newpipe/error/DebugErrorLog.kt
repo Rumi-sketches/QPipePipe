@@ -38,7 +38,7 @@ object DebugErrorLog {
         }
         val now = Date()
         val appContext = context.applicationContext
-        val message = runCatching { appContext.getString(errorInfo.messageStringId) }.getOrDefault("")
+        val message = runCatching { errorInfo.getMessage(appContext) }.getOrDefault("")
         append(appContext, now, "Error: $message (${errorInfo.userAction.message})",
             errorBody(errorInfo, message))
     }

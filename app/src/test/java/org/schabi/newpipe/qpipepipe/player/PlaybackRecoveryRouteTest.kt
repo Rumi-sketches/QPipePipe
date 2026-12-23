@@ -39,25 +39,28 @@ class PlaybackRecoveryRouteTest {
         ).forEach { assertEquals("code $it", Route.NETWORK, route(it)) }
     }
 
+    // Since v5.7.0 upstream's handler refreshes the stream once on 403 and 429 and stops on a
+    // repeated refusal: retrying them with the network backoff would never end.
     @Test
-    fun badHttpStatusIsAForbiddenRecoveryOnlyFor403() {
-        assertEquals(
-            Route.FORBIDDEN,
-            route(PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS, sourceError(responseCode(403)))
-        )
+    fun refusedRequestsStayWithUpstream() {
+        listOf(403, 429).forEach {
+            assertNull(
+                "status $it",
+                route(PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS, sourceError(responseCode(it)))
+            )
+        }
         assertEquals(
             Route.NETWORK,
             route(PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS, sourceError(responseCode(404)))
         )
     }
 
-    // A 403 known only from the cause message gets the same recovery and notice as one with an
-    // HTTP status. Only the direct cause counts, as in upstream's branch: the error's own message
-    // is not read.
+    // A 403 known only from the cause message is a refusal too. Only the direct cause counts:
+    // the error's own message is not read.
     @Test
-    fun unspecifiedIoWith403InTheCauseMessageIsAForbiddenRecovery() {
+    fun unspecifiedIoWith403InTheCauseMessageStaysWithUpstream() {
         val error = RuntimeException("Source error", IOException("Response code: 403"))
-        assertEquals(Route.FORBIDDEN, route(PlaybackException.ERROR_CODE_IO_UNSPECIFIED, error))
+        assertNull(route(PlaybackException.ERROR_CODE_IO_UNSPECIFIED, error))
         assertEquals(
             Route.NETWORK,
             route(

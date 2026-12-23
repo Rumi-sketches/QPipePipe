@@ -244,7 +244,7 @@ locale. `qpipepipe_settings_title` stays English only.
 
 Commit `292f3839d`, made optional in the QPipePipe screen. Files:
 `NavigationHelper.openVideoDetailFragment`, `VideoDetailFragment.isAutoplayEnabled`
-(`VideoDetailFragment.kt` since v5.6.0).
+(`VideoDetailFragment.java` again since v5.7.0, which reverted v5.6.0's Kotlin rewrite).
 Key: `tap_always_plays_key` (default on).
 
 When on, tapping a video starts it even when Autoplay is set to "Wi-Fi only" or
@@ -280,12 +280,12 @@ action runs.
 
 Commit `fb4865a17`. Files: `qpipepipe/player/QueueReplacement` (the dialog and
 when it is shown), `QPipePipePreferences.isClearingQueueConfirmationRequired`.
-Key: `clear_queue_confirmation_key`. Hooks in `VideoDetailFragment.kt`, which must
+Key: `clear_queue_confirmation_key`. Hooks in `VideoDetailFragment.java`, which must
 survive a merge: the `queueReplacement` field; `beforeLoading` around the body of
-`selectAndLoadVideo`; `beforePlaying` in `openVideoPlayer`, `openBackgroundPlayer`
+`selectAndLoadVideo`; `beforePlaying` in `openVideoPlayer`, `openNormalBackgroundPlayer`
 and `openPopupPlayer`, each with the queue taken at the top of the method;
-`openMainPlayer(queue)` taking that queue; `playInActivePlayer`; in `onLoadResult`
-the `queueReplacement.confirmed` branch before autoplay. Test: `QueueReplacementTest`.
+`openMainPlayer(queue)` taking that queue; `playInActivePlayer`; in `runWorker`
+the `queueReplacement.getConfirmed()` branch before autoplay. Test: `QueueReplacementTest`.
 
 Upstream removed this setting. The fork restores it: when a queue is playing
 and the user opens a different video, a dialog offers Play now, Enqueue next
@@ -325,11 +325,10 @@ off again.
 
 ### The play queue survives the OS killing the app
 
-File: `qpipepipe/player/SavedPlayQueue`. Hooks in `VideoDetailFragment.kt`: the
+File: `qpipepipe/player/SavedPlayQueue`. Hooks in `VideoDetailFragment.java`: the
 `savedQueue` field, the `savedQueue.save` line at the end of `onSaveInstanceState`
-and `savedQueue.restore` as the queue of the `InitialData` built in
-`onRestoreInstanceState`. A rotation keeps the queue in upstream's
-`VideoDetailViewModel`; the file is for the OS killing the app.
+and `savedQueue.restore` at the end of `onRestoreInstanceState`, which sets
+`playQueue` when the fragment has none (a rotation keeps the fragment's own).
 
 Upstream saves only the url of the open video, and the navigation stack is
 static, so when the OS kills the app in background the video came back alone,
@@ -577,7 +576,9 @@ playlist and tap Undo within 4 seconds: the local playlist is back to its size.
 ### Debug builds keep every error trace
 
 Files: `DebugErrorLog` and `RepeatFilter` (new), `ErrorUtil` (`openActivity`,
-`showSnackbar`, `createNotification`), `ErrorPanelHelper.showError`;
+`showSnackbar`, `showDialog`, `createNotification`, before upstream's
+`ErrorDisplayPolicy` check, so hidden warnings are logged too),
+`BaseStateFragment.showError` (since v5.7.0 the error panel only draws what it is given);
 `PlayerDebugTrace` (new), called from `Player` (`reloadPlayQueueManager`,
 `onPositionDiscontinuity`), `PlayerErrorHandler.onPlayerError`,
 `PlayerTransportController.onPlaybackSynchronize` and
@@ -797,55 +798,51 @@ resumes the queue too.
 
 Files: `qpipepipe/player/` (new: `PlaybackRecovery`, `PlaybackStopNotice`,
 `OneRetryPerItem`), `PlayerErrorHandler` (hooks only), `Player`
-(`playerErrorHandler.getRecovery()`), `MediaSessionManager`.
+(`playerErrorHandler.getPlaybackRecovery()`), `MediaSessionManager`.
 
-The three recoveries below (403, network, decoder) live in `PlaybackRecovery`;
-the messages that replace the bug report notification when the cause is known
-("No internet connection", IP blocked) in `PlaybackStopNotice`.
-`PlayerErrorHandler` keeps upstream's code plus these hooks, which must survive
-every merge:
+The two recoveries below (network, decoder) live in `PlaybackRecovery`; the
+message that replaces the error notification when the cause is a missing
+connection in `PlaybackStopNotice`. Since v5.7.0 upstream's handler classifies
+the error into a `PlayerError.Type` and owns 403 and 429 (one refresh per item,
+see Dropped patches). `PlayerErrorHandler` keeps upstream's code plus these
+hooks, which must survive every merge:
 
-- the `recovery` field, `PlaybackRecovery(player, reload, shutdown,
-  currentItem)`, right after the class line: it hands over the player actions
-  that only the `player` package can reach;
-- in `onPlayerError`, the `else if (recovery.handles(error))` branch between the
-  SABR check and upstream's `when`. It takes the network error codes,
-  `ERROR_CODE_IO_BAD_HTTP_STATUS` and `ERROR_CODE_DECODING_FAILED`, so
-  upstream's branches for those codes, and its `recoverFromNetworkError`, no
-  longer run. A 403 known only from the cause message of
-  `ERROR_CODE_IO_UNSPECIFIED` goes to the same 403 recovery;
-- `if (!recovery.showsNotice(playerError))` before upstream's
-  `createErrorNotification(playerError)`;
-- `positionMs`, `durationMs` and `PlayerDebugTrace.onPlayerError`, from "Debug
-  builds keep every error trace".
-
-The hooks stay off the lines upstream v5.5.0 changes (the behind-live-window
-branch, the fields after `lastSurfaceErrorRecoveryMs`, `saveStreamProgressState`):
-a trial `git merge-file` of its `PlayerErrorHandler.kt` merges without conflicts.
+- the `playbackRecovery` field, `PlaybackRecovery(player, reload, currentItem)`,
+  right after the class line (upstream has its own private `recovery` since
+  v5.7.0): it hands over the player actions that only the `player` package can
+  reach;
+- at the top of `onPlayerError`, `positionMs` and `durationMs`, and
+  `playbackRecovery.dismissNotice()` for an error the fork does not take;
+- `var caught = liveWindow` after `saveStreamProgressState`;
+- in the `when`, the `playbackRecovery.handles(error)` branch after upstream's
+  `status != null` (403/429) and `SURFACE_RELEASED` branches and before the
+  `else` on the error code. It takes the network error codes (but not a refused
+  request, `PlaybackRecovery.isRefused`) and `ERROR_CODE_DECODING_FAILED`, so
+  upstream's `recoverWithGracePeriod` and `terminate` for those codes no longer
+  run. When it does not catch the error it shows the fork's notice, or else
+  upstream's notification, and `terminate(failure)` for a decoder that failed
+  again;
+- `PlayerDebugTrace.onPlayerError(..., caught)` and `caught` (upstream:
+  `liveWindow`) as the second argument of `player.listeners.onPlayerError`, so a
+  caught error does not close the detail player.
 
 Check after a merge: `git diff <client commit> -- app/src/main/java/org/schabi/newpipe/player/PlayerErrorHandler.kt`,
 with the `client=` commit of `tools/upstream/pins.properties` (upstream's tags
 are not in this repo), shows only these lines, and `PlaybackRecoveryRouteTest` passes. If upstream
-adds or changes a `when` branch for a code the hook takes, that branch does not
+adds or changes a branch for a code the hook takes, that branch does not
 run: decide whether the fork's recovery still applies.
 
 ### A long pause or a network change does not end in a 403
 
-Files: `PlaybackRecovery` (`Route.FORBIDDEN`, `recoverFromForbidden`, hooks in
-`PlayerErrorHandler` above), `Player.renewExpiredSource`, `PlayerTransportController.play`,
+Files: `Player.renewExpiredSource`, `PlayerTransportController.play`,
 `MediaSourceManager.isCurrentSourceExpired`, `LoadedMediaSource.isExpired`.
 
 YouTube stream URLs expire and are bound to the IP they were extracted from.
 Upstream resumed a video paused for hours, or played on after a Wi-Fi/data
 switch, on the same URLs and stopped with a 403. Now play() rebuilds an expired
-source at the same position first, and a 403 drops the cached stream info and
-reloads quietly, without the error notification. A second 403 on the same item
-within a minute stops playback, so refused fresh URLs don't loop, and says why
-with `PlaybackStopNotice.ipBlocked` (upstream's `ip_blocked_summary`, in a
-notification and a toast) instead of the bug report notification: the cause is
-known. Upstream v5.6.0 removed its IP-blocked dialog; the fork never shows one.
-A 403 reported only in the cause message of `ERROR_CODE_IO_UNSPECIFIED` is handled
-the same way (upstream just stops).
+source at the same position first. A 403 that still happens is upstream's since
+v5.7.0: it drops the cached stream info and reloads once, and a second refusal of
+the same item stops playback with the anti-bot message (see Dropped patches).
 
 Check: pause a video for more than its URL lifetime (hours), or switch between
 Wi-Fi and mobile data while it plays: it resumes at the same position.
@@ -863,7 +860,10 @@ provider), `strings_qpipepipe.xml` (`no_internet_connection`), `ic_cloud_off`.
 Upstream answered every network error by rebuilding the source at once. With no
 connection the rebuild fails as fast as DNS does, so the player looped forever,
 each time with a toast, an error notification (two: the player error and the
-failed item) and the detail player closing. Now the first failure reloads at
+failed item) and the detail player closing. Since v5.7.0 upstream reloads once
+and then pauses with a notification, so playback no longer comes back by itself
+with the connection (a tunnel, the car out of coverage): the fork keeps its
+retries, chosen at the v5.7.1 merge. Now the first failure reloads at
 once and notifies; further failures on the same item wait 2, 4, 8, then 10
 seconds and stay quiet, until playback gets ready again, which also drops the
 waiting reload. Pressing play during a wait reloads at once. Errors of a failed
@@ -905,10 +905,10 @@ takes it back or its media process restarts (`MediaCodec.CodecException`
 `0xffffffe0`, DEAD_OBJECT), which says nothing about the stream. Now the first
 such failure of a queue item rebuilds the source at the same position, with a new
 decoder and no notification; a second failure of the same item within a minute
-stops playback as before. The 403 recovery uses the same once-per-item rule,
-kept for each item separately. The MediaCodec workaround hint (async queueing,
-`setOutputSurface`) now shows only when the recovery fails, with the error
-notification: a decoder that recovers by itself needs no setting changed.
+stops playback as before, through upstream's `terminate`. The MediaCodec
+workaround hint (async queueing, `setOutputSurface`, upstream's dialog since
+v5.7.0) shows only then: a decoder that recovers by itself needs no setting
+changed.
 
 Check: on an emulator with `adb root`, play a video in the video player and kill
 the decoder service (`adb shell kill -9 $(adb shell pidof
@@ -968,9 +968,12 @@ upstream took it for a broken video. With the phone online the same error means
 the server of that request is down (the signature decoder is `api.pipepipe.dev`),
 and the video counts as broken as upstream, so the queue can't retry forever on
 "No internet connection". Hook in `MediaSourceManager`, which must survive a merge:
-`UnplayableQueue.isBrokenSource(context, throwable)` as the condition in
-`onErrorReturn` of the source loading, in place of upstream's
-`ExtractionException || IllegalStateException` (kept inside `isBrokenSource`).
+`UnplayableQueue.sourceError(context, throwable)` as the error of the
+`FailedMediaSource` in `onErrorReturn` of the source loading. Since v5.7.0
+`FailedMediaSource` retries only what `ErrorResolver.retryPolicy` calls automatic
+(network errors) and skips the rest, so `sourceError` hands it the network cause
+in place of the wrapping exception; `UnplayableQueue.isSkipped` is the same rule,
+used by `onLanding` and `PlayerMetadataController.errorsToReport`.
 No test goes through the hook: after a merge, check that the line is there.
 Without repeat all, only the once-per-queue report changes.
 
@@ -989,12 +992,12 @@ the decoder server down, it stops after one round.
 Files: `qpipepipe/player/UnplayableNotice`, `UnplayableReason`, `UnplayableQueue`
 (`Notice`, `playsDespiteLoadError`), `res/layout/player_unplayable_qpipepipe.xml`,
 `strings_qpipepipe.xml` (`unplayable_video`, `unplayable_next_in`,
-`unplayable_next`). Hooks, which must survive a merge: in `VideoDetailFragment.kt`
-the block after `showError` in the `Failure` branch of `onLoadResult`
-(`UnplayableQueue.playsDespiteLoadError`); since v5.6.0 `playQueueForIntent` already
-returns the page's queue while no stream info is loaded. In `ErrorPanelHelper`,
-`getExceptionDescription` is public (v5.6.0 made it private): `UnplayableReason`
-uses it, and names anti-bot blocks itself through `AntiBotHints`.
+`unplayable_next`). Hooks, which must survive a merge: in `VideoDetailFragment.java`
+the block after `showError` in the error callback of `runWorker`
+(`UnplayableQueue.playsDespiteLoadError`), which keeps the queue in
+`queueDespiteLoadError`, and `openVideoPlayer` playing that queue while no stream
+info is loaded. `UnplayableReason` words the reason with upstream's
+`ErrorResolver.resolve` (v5.7.0), anti-bot blocks naming the service.
 
 When the player lands on a video that can't be loaded (removed, private,
 age-restricted...), the video player pauses on it and shows the reason in place of the
@@ -1062,13 +1065,20 @@ support stay in this repository.
 - `55fec9953` (no crash when the player service reconnects without a player, a
   guard in `VideoDetailFragment.onServiceConnected`): dropped with the v5.6.0
   merge. Upstream `fb8e52e9e` (v5.5.0) ignores such a connection in
-  `PlayerHolder`, and v5.6.0's Kotlin `onServiceConnected` takes a non-null
-  `Player`.
+  `PlayerHolder`, which still holds back such a connection from the Java
+  fragment v5.7.0 brought back.
 - `1f8455d64` (multiple selection of videos, `qpipepipe/selection/`): replaced
   by upstream's multiple selection in v5.5.0 (`util/selection/`, the
   `menu_multi_select` toolbar button). The order of picking and the bottom bar
   are gone. Its four actions upstream lacks are back on top of upstream's
   selection (see "More actions on the multiple selection").
+- The fork's 403 recovery (`PlaybackRecovery.Route.FORBIDDEN`, `recoverFromForbidden`,
+  `PlaybackStopNotice.ipBlocked`): dropped with the v5.7.1 merge. Upstream
+  `110db4520` (v5.7.0) refreshes rejected streams the same way, dropping the cached
+  stream info and reloading once per item, and stops a repeated YouTube 403 with
+  its anti-bot message instead of the fork's "IP blocked" notice. The renewal of an
+  expired source before play stays (see "A long pause or a network change does
+  not end in a 403").
 
 ## Known conflicts
 
@@ -1104,5 +1114,21 @@ support stay in this repository.
   queries), `NewVersionWorker` imports (`AntiBotException` replaced
   `ReCaptchaException`). In `PlaylistFragment` upstream dropped the long clicks that
   enqueued the playlist: keep the fork's resume calls and drop the long clicks.
+- v5.7.0 reverted v5.6.0's Kotlin `VideoDetailFragment` (`efde5863b`): the merge
+  deletes `VideoDetailFragment.kt` the fork had changed and brings the Java file
+  back. The hooks were ported to the Java file (see each patch).
+- v5.7.0 unified error handling (`110db4520`): `ErrorPanelHelper` only draws an
+  `ErrorPresentation` (take upstream's file, the debug log hook is in
+  `BaseStateFragment.showError`), `ErrorUtil` checks `ErrorDisplayPolicy` (keep the
+  fork's `DebugErrorLog.record` before it), `PlayerErrorHandler` was rewritten (take
+  upstream's and add the hooks of "Playback recovery hooks in PlayerErrorHandler"),
+  `FailedMediaSource` lost `StreamInfoLoadException` and `FailedMediaSourceException`
+  (see "A queue of videos that can't be loaded does not loop"), and
+  `PlayerMetadataController` skips a repeated metadata copy (keep both conditions,
+  the fork's `onLanding` first).
+- v5.7.0 removed the experimental Compose list (`use_experimental_new_ui_key`): in
+  `BaseListFragment` and `BaseLocalListFragment` keep only the fork's
+  `enable_swipe_actions_key`. It also redrew the legacy `mipmap-*/ic_launcher.png`:
+  keep the fork's.
 
 `git rerere` is enabled locally and remembers these resolutions.

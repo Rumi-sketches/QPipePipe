@@ -10,7 +10,6 @@ import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.player.mediaitem.ExoMediaItems
 import org.schabi.newpipe.player.mediaitem.PlayerMediaItem
-import org.schabi.newpipe.player.mediasource.FailedMediaSource
 import org.schabi.newpipe.qpipepipe.player.UnplayableQueue
 import java.util.Optional
 
@@ -64,13 +63,16 @@ class PlayerMetadataController(private val player: Player) {
             if (tag === currentMetadata) {
                 return@ifPresent // we still have the same metadata, no need to do anything
             }
+            val previousTag = currentMetadata
             val previousInfo = Optional.ofNullable(currentMetadata)
                 .flatMap { item: PlayerMediaItem -> item.maybeStreamInfo }.orElse(null)
             currentMetadata = tag
 
             val sourceErrors = errorsToReport(tag.errors)
-            if (unplayableQueue.onLanding(tag) && sourceErrors.isNotEmpty()) {
-                // new errors might have been added even if previousInfo == tag.getMaybeStreamInfo()
+            // A metadata copy can carry the same failure for the same queue slot.
+            if (unplayableQueue.onLanding(tag) && sourceErrors.isNotEmpty() &&
+                (tag != previousTag || tag.errors != previousTag.errors)
+            ) {
                 val errorInfo = ErrorInfo(
                     sourceErrors,
                     UserAction.PLAY_STREAM,
@@ -174,12 +176,13 @@ class PlayerMetadataController(private val player: Player) {
     companion object {
         /**
          * The item errors this controller has to report itself: the source errors that
-         * [FailedMediaSource] swallows. Any other error, e.g. no network, is thrown to ExoPlayer
-         * and reported by [PlayerErrorHandler], which also retries it; reporting it here as well
-         * would notify again on every retry, since each one carries a new item.
+         * [org.schabi.newpipe.player.mediasource.FailedMediaSource] skips. Any other error, e.g.
+         * no network, is thrown to ExoPlayer and reported by [PlayerErrorHandler], which also
+         * retries it; reporting it here as well would notify again on every retry, since each
+         * one carries a new item.
          */
         @JvmStatic
-        fun errorsToReport(errors: List<Exception>): List<Exception> =
-            errors.filter { it is FailedMediaSource.FailedMediaSourceException }
+        fun errorsToReport(errors: List<Throwable>): List<Throwable> =
+            errors.filter(UnplayableQueue::isSkipped)
     }
 }
