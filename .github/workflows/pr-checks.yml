@@ -20,7 +20,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Check out the pull request
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           path: PipePipeClient
           persist-credentials: false
@@ -33,7 +33,7 @@ jobs:
           echo "extractor=$extractor" >> "$GITHUB_OUTPUT"
 
       - name: Check out the extractor
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: InfinityLoop1308/PipePipeExtractor
           ref: ${{ steps.pins.outputs.extractor }}
@@ -41,13 +41,13 @@ jobs:
           persist-credentials: false
 
       - name: Set up JDK 25
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "25"
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v5
 
       - name: Build and run the unit tests
         working-directory: PipePipeClient
